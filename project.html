@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Personalized Study System — Demo</title>
+  <!-- Tailwind CDN for quick styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js for analytics -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- PDF.js for PDF parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.9.179/pdf.min.js"></script>
+  <style>
+    /* small custom styles */
+    body {background: #f7fafc}
+    .card {background: white; border-radius: 12px; box-shadow: 0 6px 18px rgba(15,23,42,0.06);}
+    pre {white-space: pre-wrap; word-break: break-word}
+  </style>
+</head>
+<body class="p-6">
+  <div class="max-w-7xl mx-auto">
+    <header class="flex items-center justify-between mb-6">
+      <h1 class="text-2xl font-semibold">Personalized Study System — Web Demo</h1>
+      <div class="text-sm text-gray-600">Local demo • saves to browser storage</div>
+    </header>
+
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Upload & Document Processing -->
+      <section class="card p-4 lg:col-span-1">
+        <h2 class="font-medium mb-2">1) Upload Documents</h2>
+        <p class="text-sm text-gray-600 mb-4">Supported: .txt .md .pdf (client-side parsing)</p>
+        <input id="fileInput" type="file" accept=".txt,.md,.pdf" class="mb-4" />
+        <button id="parseBtn" class="px-4 py-2 bg-indigo-600 text-white rounded mr-2">Parse</button>
+        <button id="clearDocs" class="px-3 py-2 border rounded">Clear</button>
+        <hr class="my-4" />
+        <label class="block text-sm font-medium mb-1">Uploaded documents</label>
+        <ul id="docList" class="text-sm text-gray-700 space-y-2 max-h-44 overflow-auto"></ul>
+      </section>
+
+      <!-- Document viewer & quick tools -->
+      <section class="card p-4 lg:col-span-2">
+        <div class="flex justify-between items-start">
+          <h2 class="font-medium">2) Document content & tools</h2>
+          <div class="text-sm text-gray-500">Select a document to view / generate assessments</div>
+        </div>
+
+        <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="text-sm font-medium">Parsed text</label>
+            <div id="parsedText" class="mt-2 p-3 border rounded h-64 overflow-auto bg-gray-50"></div>
+          </div>
+
+          <div>
+            <label class="text-sm font-medium">Auto assessment generation</label>
+            <div class="mt-2">
+              <button id="genQuiz" class="px-3 py-2 bg-green-600 text-white rounded mr-2">Generate Quiz</button>
+              <button id="genCloze" class="px-3 py-2 bg-yellow-500 text-white rounded">Generate Cloze</button>
+            </div>
+            <div id="assessmentInfo" class="mt-3 text-sm text-gray-600"></div>
+          </div>
+        </div>
+
+        <hr class="my-4" />
+        <div>
+          <label class="block text-sm font-medium">Generated items</label>
+          <div id="itemsContainer" class="mt-2 space-y-3 max-h-60 overflow-auto"></div>
+        </div>
+      </section>
+
+      <!-- Quiz player & Analytics -->
+      <section class="card p-4 lg:col-span-3">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <h2 class="font-medium">3) Take Quiz & Track Progress</h2>
+          <div class="flex gap-2">
+            <button id="startQuiz" class="px-3 py-2 bg-blue-600 text-white rounded">Start Quiz</button>
+            <button id="exportData" class="px-3 py-2 border rounded">Export Data</button>
+            <button id="resetAll" class="px-3 py-2 text-red-600 border rounded">Reset</button>
+          </div>
+        </div>
+
+        <div class="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2">
+            <div id="quizArea" class="p-4 border rounded bg-white min-h-[160px]"></div>
+          </div>
+
+          <aside class="p-4 border rounded bg-white">
+            <h3 class="font-medium">Analytics</h3>
+            <div class="mt-3">
+              <canvas id="progressChart" height="200"></canvas>
+            </div>
+            <div class="mt-3 text-sm text-gray-600">
+              <div><strong>Last session:</strong> <span id="lastSession">—</span></div>
+              <div><strong>Avg score:</strong> <span id="avgScore">—</span></div>
+            </div>
+            <hr class="my-3" />
+            <h4 class="font-medium">AI-driven recommendation</h4>
+            <div id="recommendation" class="mt-2 text-sm text-gray-700"></div>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="mt-6 text-sm text-gray-500">This is a front-end demo. For production you'd attach a server for persistent users, advanced NLP, and secure file processing.</footer>
+  </div>
+
+  <script>
+  // --- Utility functions ---
+  const state = {
+    docs: [], // {id, name, text}
+    items: [], // generated assessment items
+    sessions: JSON.parse(localStorage.getItem('pss_sessions') || '[]')
+  };
+
+  function saveSessions() { localStorage.setItem('pss_sessions', JSON.stringify(state.sessions)); }
+  function saveDocs() { localStorage.setItem('pss_docs', JSON.stringify(state.docs.map(d=>({id:d.id,name:d.name})))) }
+
+  // load previous docs list (only names)
+  (function loadDocList(){
+    const saved = JSON.parse(localStorage.getItem('pss_docs')||'[]');
+    const docList = document.getElementById('docList');
+    saved.forEach(s=>{
+      const li = document.createElement('li'); li.textContent = s.name; li.className='p-2 border rounded'; li.dataset.id = s.id; li.style.cursor='pointer';
+      li.addEventListener('click',()=>{selectDoc(s.id)});
+      docList.appendChild(li);
+    });
+  })();
+
+  // file parsing
+  document.getElementById('parseBtn').addEventListener('click', async ()=>{
+    const fileInput = document.getElementById('fileInput');
+    if(!fileInput.files.length) return alert('Choose a file');
+    const file = fileInput.files[0];
+    const ext = file.name.split('.').pop().toLowerCase();
+    let text = '';
+    try{
+      if(ext === 'txt' || ext==='md') {
+        text = await file.text();
+      } else if(ext === 'pdf') {
+        text = await parsePdf(file);
+      } else {
+        alert('Unsupported'); return;
+      }
+    } catch(e){ console.error(e); alert('Parsing failed') }
+
+    const id = 'doc_'+Date.now();
+    state.docs.push({id,name:file.name,text});
+    const li = document.createElement('li'); li.textContent = file.name; li.className='p-2 border rounded'; li.dataset.id = id; li.style.cursor='pointer';
+    li.addEventListener('click',()=>{selectDoc(id)});
+    document.getElementById('docList').appendChild(li);
+    // auto select
+    selectDoc(id);
+    saveDocs();
+  });
+
+  async function parsePdf(file){
+    const arrayBuffer = await file.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({data: arrayBuffer});
+    const pdf = await loadingTask.promise;
+    let fullText='';
+    for(let i=1;i<=Math.min(10,pdf.numPages);i++){ // limit pages for demo
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const strs = content.items.map(i=>i.str).join(' ');
+      fullText += '\n\n' + strs;
+    }
+    return fullText;
+  }
+
+  function selectDoc(id){
+    const doc = state.docs.find(d=>d.id===id);
+    if(!doc){
+      // maybe was loaded earlier - try localStorage fallback
+      const saved = JSON.parse(localStorage.getItem('pss_docs')||'[]');
+      const found = saved.find(s=>s.id===id);
+      if(found){ alert('Document metadata exists but content not in this session. Re-upload to get full processing.'); }
+      return;
+    }
+    document.getElementById('parsedText').innerText = doc.text.slice(0,20000) || '—';
+    document.getElementById('assessmentInfo').innerText = `Selected: ${doc.name} — ${doc.text.split(/\s+/).length} words`;
+    // store selected id for gens
+    document.getElementById('genQuiz').dataset.doc = id;
+    document.getElementById('genCloze').dataset.doc = id;
+  }
+
+  document.getElementById('clearDocs').addEventListener('click', ()=>{
+    if(!confirm('Clear all uploaded docs for this session?')) return;
+    state.docs=[]; document.getElementById('docList').innerHTML=''; document.getElementById('parsedText').innerText='';
+    saveDocs();
+  });
+
+  // --- Assessment generation ---
+  // Basic heuristics: split into sentences, generate MCQ by blanking a noun, build cloze by removing key words
+  function splitSentences(text){
+    return text.replace(/\n/g,' ').split(/(?<=[.?!])\s+/).filter(s=>s.trim().length>20);
+  }
+
+  function pickNounCandidates(sentence){
+    // very naive: words longer than 4 letters excluding common words
+    const commons = new Set(['which','there','about','their','would','could','should','these','those','among','between']);
+    const words = sentence.replace(/[()\[\],:;"\-]/g,'').split(/\s+/).filter(Boolean);
+    return words.filter(w=>w.length>4 && !commons.has(w.toLowerCase()));
+  }
+
+  document.getElementById('genQuiz').addEventListener('click', ()=>{
+    const docId = document.getElementById('genQuiz').dataset.doc;
+    const doc = state.docs.find(d=>d.id===docId);
+    if(!doc) return alert('No doc selected');
+    const sents = splitSentences(doc.text).slice(0,40);
+    const items = [];
+    for(const s of sents){
+      const cands = pickNounCandidates(s);
+      if(!cands.length) continue;
+      const answer = cands[Math.floor(Math.random()*cands.length)];
+      const blank = s.replace(answer, '_____');
+      // fake distractors by manipulating the answer
+      const distractors = [mutate(answer), mutate(answer,2), mutate(answer,3)].slice(0,3);
+      items.push({type:'mcq', question: blank, answer, options: shuffle([answer,...distractors])});
+      if(items.length>=8) break;
+    }
+    state.items = items;
+    renderItems();
+  });
+
+  function mutate(word, mode=1){
+    if(mode===1) return word.slice(0,Math.max(3,Math.floor(word.length*0.6))) + 'er';
+    if(mode===2) return word.split('').reverse().join('').slice(0,Math.max(3,Math.floor(word.length*0.6)));
+    return word + 'ion';
+  }
+
+  document.getElementById('genCloze').addEventListener('click', ()=>{
+    const docId = document.getElementById('genCloze').dataset.doc;
+    const doc = state.docs.find(d=>d.id===docId);
+    if(!doc) return alert('No doc selected');
+    const sents = splitSentences(doc.text).slice(0,30);
+    const items = [];
+    for(const s of sents){
+      const cands = pickNounCandidates(s);
+      if(!cands.length) continue;
+      const answer = cands[0];
+      const cloze = s.replace(new RegExp('\\b'+escapeReg(answer)+'\\b','i'), '_____');
+      items.push({type:'cloze', question: cloze, answer});
+      if(items.length>=10) break;
+    }
+    state.items = items;
+    renderItems();
+  });
+
+  function escapeReg(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+
+  function shuffle(a){ for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a }
+
+  function renderItems(){
+    const cont = document.getElementById('itemsContainer'); cont.innerHTML='';
+    if(!state.items.length) return cont.innerHTML='<div class="text-sm text-gray-500">No items yet — generate a quiz or cloze.</div>';
+    state.items.forEach((it,idx)=>{
+      const box = document.createElement('div'); box.className='p-3 border rounded bg-gray-50';
+      const q = document.createElement('div'); q.className='font-medium'; q.textContent = (idx+1)+'. '+it.question; box.appendChild(q);
+      if(it.type==='mcq'){
+        it.options.forEach(opt=>{
+          const btn = document.createElement('button'); btn.className='mt-2 mr-2 px-3 py-1 border rounded text-sm'; btn.textContent = opt;
+          btn.addEventListener('click',()=>{ alert(opt===it.answer? 'Correct!':'Wrong — answer: '+it.answer); });
+          box.appendChild(btn);
+        });
+      } else {
+        const inp = document.createElement('input'); inp.className='mt-2 p-2 border rounded w-full'; inp.placeholder='Type your answer';
+        const submit = document.createElement('button'); submit.className='mt-2 px-3 py-1 bg-indigo-600 text-white rounded ml-2'; submit.textContent='Check';
+        submit.addEventListener('click',()=>{ alert(inp.value.trim().toLowerCase()===it.answer.toLowerCase() ? 'Correct!':'Wrong — answer: '+it.answer); });
+        box.appendChild(inp); box.appendChild(submit);
+      }
+      cont.appendChild(box);
+    });
+  }
+
+  // --- Quiz flow & analytics saving ---
+  document.getElementById('startQuiz').addEventListener('click', ()=>{
+    if(!state.items.length) return alert('No generated items. Generate a quiz first.');
+    startInteractiveQuiz(state.items);
+  });
+
+  function startInteractiveQuiz(items){
+    const quizArea = document.getElementById('quizArea'); quizArea.innerHTML='';
+    let idx=0, score=0; const total=items.length; const responses=[];
+    function show(){
+      quizArea.innerHTML='';
+      const it = items[idx];
+      const q = document.createElement('div'); q.className='font-medium mb-2'; q.textContent = `Q${idx+1}/${total} — ${it.question}`; quizArea.appendChild(q);
+      if(it.type==='mcq'){
+        it.options.forEach(opt=>{
+          const b = document.createElement('button'); b.className='block w-full text-left p-2 my-1 border rounded'; b.textContent=opt;
+          b.addEventListener('click', ()=>{ const correct = opt===it.answer; if(correct) score++; responses.push({q:it.question,correct:true}); idx++; if(idx<total) show(); else finish(); });
+          quizArea.appendChild(b);
+        });
+      } else {
+        const inp = document.createElement('input'); inp.className='p-2 border rounded w-full'; quizArea.appendChild(inp);
+        const s = document.createElement('button'); s.className='mt-3 px-3 py-1 bg-blue-600 text-white rounded'; s.textContent='Submit';
+        s.addEventListener('click', ()=>{ const correct = inp.value.trim().toLowerCase()===it.answer.toLowerCase(); if(correct) score++; responses.push({q:it.question,correct}); idx++; if(idx<total) show(); else finish(); });
+        quizArea.appendChild(s);
+      }
+    }
+    function finish(){
+      const percent = Math.round(score/total*100);
+      quizArea.innerHTML = `<div class='p-4'><h3 class='text-lg font-medium'>Done — Score: ${score}/${total} (${percent}%)</h3><div class='mt-3'><button id='saveSession' class='px-3 py-1 bg-green-600 text-white rounded'>Save session</button></div></div>`;
+      document.getElementById('saveSession').addEventListener('click', ()=>{
+        const sess = {id:'sess_'+Date.now(), date: new Date().toISOString(), total, score, percent, responses};
+        state.sessions.push(sess); saveSessions(); updateAnalytics(); alert('Saved session');
+      });
+    }
+    show();
+  }
+
+  // --- Analytics ---
+  const progressChartCtx = document.getElementById('progressChart').getContext('2d');
+  let progressChart = null;
+  function updateAnalytics(){
+    const sess = state.sessions;
+    const labels = sess.map(s=> new Date(s.date).toLocaleString());
+    const data = sess.map(s=> s.percent);
+    document.getElementById('lastSession').innerText = sess.length? new Date(sess[sess.length-1].date).toLocaleString():'—';
+    document.getElementById('avgScore').innerText = sess.length? Math.round(sess.reduce((a,b)=>a+b.percent,0)/sess.length)+'%':'—';
+    if(progressChart) progressChart.destroy();
+    progressChart = new Chart(progressChartCtx, {type:'line', data:{labels, datasets:[{label:'Score %', data}]}, options:{responsive:true}});
+
+    // recommendation: find weakest sessions and recommend topic areas using keyword diff
+    const rec = generateRecommendation();
+    document.getElementById('recommendation').innerHTML = rec;
+  }
+  updateAnalytics();
+
+  function generateRecommendation(){
+    if(!state.sessions.length) return 'Take a quiz and save a session to get tailored recommendations.';
+    // naive approach: look at worst session, attempt to find repeated words in its questions
+    const worst = [...state.sessions].sort((a,b)=>a.percent-b.percent)[0];
+    const wrongQs = worst.responses.filter(r=>!r.correct).map(r=>r.q).join(' ');
+    const words = wrongQs.split(/\W+/).filter(w=>w.length>4).map(w=>w.toLowerCase());
+    const freq = {};
+    words.forEach(w=> freq[w]=(freq[w]||0)+1);
+    const top = Object.entries(freq).sort((a,b)=>b[1]-a[1]).slice(0,5).map(t=>t[0]);
+    if(!top.length) return 'You're doing fine — keep practicing. Try increasing spaced repetition intervals.';
+    return `Weaker topics (guesses): <strong>${top.join(', ')}</strong> — practice definitions & make flashcards about these. Try 10–15 minute daily review windows.`;
+  }
+
+  // export / reset
+  document.getElementById('exportData').addEventListener('click', ()=>{
+    const blob = new Blob([JSON.stringify({sessions: state.sessions, docs: state.docs.map(d=>({id:d.id,name:d.name}))},null,2)],{type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href=url; a.download='pss_export_'+Date.now()+'.json'; a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById('resetAll').addEventListener('click', ()=>{
+    if(!confirm('Reset all study data in this browser?')) return; state.sessions=[]; saveSessions(); updateAnalytics(); alert('Reset done');
+  });
+
+  // helper: simple NLP-ish topic mapper (demo only)
+  // --- END ---
+  </script>
+</body>
+</html>
